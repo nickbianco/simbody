@@ -2441,6 +2441,12 @@ Constraint::CoordinateCouplerImpl::CoordinateCouplerImpl
     }
 }
 
+// The equations are in CoordinateCouplerConstraintEquations
+// (ConstraintEquations.h), which is shared with other scalar types; these
+// provide the Function's arguments (in the reusable temp) and their time
+// derivatives.
+typedef CoordinateCouplerConstraintEquations CouplerEquations;
+
 void Constraint::CoordinateCouplerImpl::
 calcPositionErrors     
    (const State&                                    s,
@@ -2450,7 +2456,7 @@ calcPositionErrors
 {
     for (int i = 0; i < temp.size(); ++i)
         temp[i] = getOneQ(s, constrainedQ, coordBodies[i], coordIndices[i]);
-    perr[0] = function->calcValue(temp);
+    perr[0] = CouplerEquations::calcPositionError<Real>(*function, temp);
 }
 
 void Constraint::CoordinateCouplerImpl::
@@ -2460,16 +2466,11 @@ calcPositionDotErrors
     const Array_<Real,      ConstrainedQIndex>&     constrainedQDot,
     Array_<Real>&                                   pverr) const
 {
-    pverr[0] = 0;
     for (int i = 0; i < temp.size(); ++i)
         temp[i] = getOneQFromState(s, coordBodies[i], coordIndices[i]);
-    Array_<int> components(1);
-    for (int i = 0; i < temp.size(); ++i) {
-        components[0] = i;
-        pverr[0] += function->calcDerivative(components, temp)
-                    * getOneQDot(s, constrainedQDot, 
-                                 coordBodies[i], coordIndices[i]);
-    }
+    pverr[0] = CouplerEquations::calcPositionDotError<Real>(*function, temp,
+        [&](int i) {return getOneQDot(s, constrainedQDot,
+                                      coordBodies[i], coordIndices[i]);});
 }
 
 void Constraint::CoordinateCouplerImpl::
@@ -2479,30 +2480,13 @@ calcPositionDotDotErrors
     const Array_<Real,      ConstrainedQIndex>&     constrainedQDotDot,
     Array_<Real>&                                   paerr) const
 {
-    paerr[0] = 0.0;
     for (int i = 0; i < temp.size(); ++i)
         temp[i] = getOneQFromState(s, coordBodies[i], coordIndices[i]);
-
-    // TODO this could be made faster by using symmetry.
-    Array_<int> components(2);
-    for (int i = 0; i < temp.size(); ++i) {
-        components[0] = i;
-        Real qdoti = getOneQDotFromState(s, coordBodies[i], coordIndices[i]);
-        for (int j = 0; j < temp.size(); ++j) {
-            components[1] = j;
-            Real qdotj = getOneQDotFromState(s, coordBodies[j], coordIndices[j]);
-            paerr[0] += function->calcDerivative(components, temp)
-                        * qdoti * qdotj;
-        }
-    }
-
-    Array_<int> component(1);
-    for (int i = 0; i < temp.size(); ++i) {
-        component[0] = i;
-        paerr[0] += function->calcDerivative(component, temp)
-                    * getOneQDotDot(s, constrainedQDotDot, 
-                                    coordBodies[i], coordIndices[i]);
-    }
+    paerr[0] = CouplerEquations::calcPositionDotDotError<Real>(*function, temp,
+        [&](int i) {return getOneQDotFromState(s, coordBodies[i],
+                                               coordIndices[i]);},
+        [&](int i) {return getOneQDotDot(s, constrainedQDotDot,
+                                         coordBodies[i], coordIndices[i]);});
 }
 
 void Constraint::CoordinateCouplerImpl::
@@ -2514,18 +2498,11 @@ addInPositionConstraintForces
 {
     assert(multipliers.size() == 1);
     assert(bodyForces.size() == 0);
-
-    const Real lambda = multipliers[0];
-
     for (int i = 0; i < temp.size(); ++i)
         temp[i] = getOneQFromState(s, coordBodies[i], coordIndices[i]);
-
-    Array_<int> components(1);
-    for (int i = 0; i < temp.size(); ++i) {
-        components[0] = i;
-        const Real fq = lambda * function->calcDerivative(components, temp);
-        addInOneQForce(s, coordBodies[i], coordIndices[i], fq, qForces);
-    }
+    CouplerEquations::addInForces<Real>(*function, temp, multipliers[0],
+        [&](int i, Real fq)
+        {   addInOneQForce(s, coordBodies[i], coordIndices[i], fq, qForces); });
 }
 
 
