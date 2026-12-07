@@ -28,6 +28,11 @@
 #include "simbody/internal/common.h"
 #include "simbody/internal/GeneralForceSubsystem.h"
 
+#include <memory>
+#include <span>
+#include <typeindex>
+#include <vector>
+
 namespace SimTK {
 
 class SimbodyMatterSubsystem;
@@ -42,6 +47,36 @@ class ForceImpl;
 #ifndef SimTK_SIMBODY_DEFINING_FORCE
     extern template class PIMPLHandle<Force, ForceImpl, true>;
 #endif
+
+/** A force element's forces for a State_<T>, for a scalar type T other
+than Real (see MultibodySystem::realize(const State_<T>&, Stage)). Give
+one to Force::setScalarImplementation<T>() for a force element whose type
+isn't supported for T (such as a Force::Custom), or to replace a supported
+type's equations. One that adds nothing leaves the force element out, e.g.
+when the caller computes its forces. **/
+template <class T>
+class ScalarForce_ {
+public:
+    virtual ~ScalarForce_() = default;
+    /** Add in (+=) this force element's body forces (in Ground, indexed by
+    MobilizedBodyIndex) and mobility forces (one per u of the matter
+    subsystem), as Force::Custom::Implementation::calcForce() does for Real.
+    The \a state is realized through Stage::Velocity. **/
+    virtual void calcForce(const State_<T>&        state,
+                           std::vector<SpatialVec_<T>>& bodyForces,
+                           std::vector<T>&              mobilityForces) const = 0;
+    /** This force element's potential energy; zero by default. **/
+    virtual T calcPotentialEnergy(const State_<T>& state) const
+    {   return T(0); }
+    /** Set the derivatives of the z's this force element allocated in its
+    force subsystem (\a zdot is over that subsystem's z's, so it's indexed by
+    the ZIndex that allocateZ() returned, and its entries start at zero), as a
+    Force::Custom::Implementation does in realizeAcceleration() for Real. The
+    \a state is realized through Stage::Dynamics. Does nothing by default.
+    See MultibodySystem::calcForceZDot(). **/
+    virtual void calcZDot(const State_<T>& state, std::span<T> zdot) const
+    {}
+};
 
 /** This is the base class from which all Force element handle classes derive.
 A Force object applies forces to some or all of the bodies, particles, and 
@@ -143,6 +178,38 @@ public:
     @return The potential energy contribution of this force element at this
     \a state value. **/
     Real calcPotentialEnergyContribution(const State& state) const;
+    /** The same, for a State_<T> with a scalar type T other than Real (see
+    MultibodySystem::realize(const State_<T>&, Stage)), realized through
+    Stage::Velocity: this force element's body forces (in Ground, by
+    MobilizedBodyIndex) and mobility forces (one per u of the matter
+    subsystem), from its equations or its ScalarForce_<T> (see
+    setScalarImplementation()). They are zero if it's disabled. **/
+    template <class T>
+    void calcForceContribution(const State_<T>&             state,
+                               std::vector<SpatialVec_<T>>& bodyForces,
+                               std::vector<T>&              mobilityForces) const;
+    /*@}*/
+
+    /**@name                   Other scalar types
+    A force element's implementation for a State_<T> (see ScalarForce_).
+    Without one, a force element of a type that's supported for T uses its
+    built-in equations, and any other enabled force element throws when the
+    State_ is realized through Stage::Dynamics. **/
+    /*@{*/
+    /** Use \a implementation (or, if it's null, the built-in equations again)
+    for scalar type T. A State_<T> uses the implementations registered
+    when it is first realized (through Stage::Instance). This doesn't change
+    the topology. **/
+    template <class T>
+    void setScalarImplementation
+       (std::shared_ptr<const ScalarForce_<T>> implementation)
+    {   setScalarImplementationErased(typeid(T), std::move(implementation)); }
+    /** The implementation for scalar type T, or null if there is none. **/
+    template <class T>
+    std::shared_ptr<const ScalarForce_<T>> getScalarImplementation() const {
+        return std::static_pointer_cast<const ScalarForce_<T>>(
+            getScalarImplementationErased(typeid(T)));
+    }
     /*@}*/
 
     /**@name                   Bookkeeping
@@ -206,6 +273,12 @@ protected:
     /** Use this in a derived Force handle class constructor to supply the 
     concrete implementation object to be stored in the handle base. **/
     explicit Force(ForceImpl* r) : HandleBase(r) { }
+
+private:
+    void setScalarImplementationErased
+       (std::type_index type, std::shared_ptr<const void> implementation);
+    std::shared_ptr<const void>
+    getScalarImplementationErased(std::type_index type) const;
 };
 
 

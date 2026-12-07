@@ -42,6 +42,8 @@ which advanced users may derive their own mobilizers.
 #include "simbody/internal/Motion.h"
 
 #include <cassert>
+#include <type_traits>
+#include <vector>
 
 namespace SimTK {
 
@@ -346,6 +348,67 @@ the body frame's origin in G, and the body's angular velocity w_GB as the
 spatial velocity vector V_GB = {w_GB, v_GB}. This response is available at 
 Velocity stage. **/
 const SpatialVec& getBodyVelocity(const State& state) const;        // V_GB
+
+/** The body transform X_GB for a State_<T> with a scalar type T other
+than Real, available at Stage::Position. See MultibodySystem::realize(const
+State_<T>&, Stage). **/
+template <class T>
+const Transform_<T>& getBodyTransform(const State_<T>& state) const;
+/** The body spatial velocity V_GB for a State_<T> with a scalar type T
+other than Real, available at Stage::Velocity. See MultibodySystem::realize(const
+State_<T>&, Stage). **/
+template <class T>
+const SpatialVec_<T>& getBodyVelocity(const State_<T>& state) const;
+
+/** @name Helpers for ScalarForce_<T>
+For a State_<T> with a scalar type T other than Real, these do what the
+Real methods of the same names do, with std::vector for the forces; see
+ScalarForce_. A station or point may be a Vec3 or a Vec<3,T>, and T comes
+from the State_, so the forces convert as they would for Real. **/
+/**@{**/
+template <class T> T getOneQ(const State_<T>& state, int which) const;
+template <class T> T getOneU(const State_<T>& state, int which) const;
+/** Available at Stage::Position. **/
+template <class T> Vec<3,T>
+findStationLocationInGround(const State_<T>& state,
+                            const Vec<3,T>& stationOnB) const;
+template <class T> Vec<3,T>
+findStationLocationInGround(const State_<T>& state,
+                            const Vec3& stationOnB) const
+{   return findStationLocationInGround(state, Vec<3,T>(stationOnB)); }
+/** Available at Stage::Velocity. **/
+template <class T> Vec<3,T>
+findStationVelocityInGround(const State_<T>& state,
+                            const Vec<3,T>& stationOnB) const;
+template <class T> Vec<3,T>
+findStationVelocityInGround(const State_<T>& state,
+                            const Vec3& stationOnB) const
+{   return findStationVelocityInGround(state, Vec<3,T>(stationOnB)); }
+template <class T>
+void applyBodyForce(const State_<T>& state,
+                    const std::type_identity_t<SpatialVec_<T>>& spatialForceInG,
+                    std::vector<SpatialVec_<T>>& bodyForcesInG) const;
+template <class T>
+void applyBodyTorque(const State_<T>& state,
+                     const std::type_identity_t<Vec<3,T>>& torqueInG,
+                     std::vector<SpatialVec_<T>>& bodyForcesInG) const;
+/** Available at Stage::Position. **/
+template <class T>
+void applyForceToBodyPoint(const State_<T>& state,
+                           const Vec<3,T>& pointInB,
+                           const std::type_identity_t<Vec<3,T>>& forceInG,
+                           std::vector<SpatialVec_<T>>& bodyForcesInG) const;
+template <class T>
+void applyForceToBodyPoint(const State_<T>& state, const Vec3& pointInB,
+                           const std::type_identity_t<Vec<3,T>>& forceInG,
+                           std::vector<SpatialVec_<T>>& bodyForcesInG) const {
+    applyForceToBodyPoint(state, Vec<3,T>(pointInB), forceInG, bodyForcesInG);
+}
+template <class T>
+void applyOneMobilityForce(const State_<T>& state, int which,
+                           const std::type_identity_t<T>& f,
+                           std::vector<T>& mobilityForces) const;
+/**@}**/
 
 /** Extract from the state cache the already-calculated inertial angular
 velocity vector w_GB of this body B, measured with respect to the Ground frame

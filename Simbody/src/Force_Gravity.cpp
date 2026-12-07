@@ -156,6 +156,8 @@ friend class Force::Gravity;
                    Vector_<Vec3>& particleForces, Vector& mobilityForces) const
                    override;
     Real calcPotentialEnergy(const State& state) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 
     // Allocate the state variables and cache entries.
     void realizeTopology(State& s) const override;
@@ -533,6 +535,9 @@ ensureForceCacheValid(const State& state) const {
     ForceCache& fc = updForceCache(state);
     fc.pe = 0;
 
+    // The equations are in GravityForceKernel (ForceEquations.h), which is
+    // shared with other scalar types.
+    const GravityForceKernel kernel{gravity, zeroPEOffset};
     const int nb = matter.getNumBodies();
     // Skip Ground since we know it is immune.
     for (MobilizedBodyIndex mbx(1); mbx < nb; ++mbx) {
@@ -541,18 +546,10 @@ ensureForceCacheValid(const State& state) const {
 
         const MobilizedBody&     mobod  = matter.getMobilizedBody(mbx);
         const MassProperties&    mprops = mobod.getBodyMassProperties(state);
-        const Transform&         X_GB   = mobod.getBodyTransform(state);
-
-        Real        m       = mprops.getMass();
-        const Vec3& p_CB    = mprops.getMassCenter(); // in B
-        const Vec3  p_CB_G  = X_GB.R()*p_CB;          // exp. in G; 15 flops
-        const Vec3  p_G_CB  = X_GB.p() + p_CB_G;      // meas. in G; 3 flops
-
-        const Vec3  F_CB_G  = m*gravity; // force at mass center; 3 flops
-        fc.F_GB[mbx] = SpatialVec(p_CB_G % F_CB_G, F_CB_G); // body frc; 9 flops 
 
         // odd signs here because height is in -gravity direction.
-        fc.pe -= m*(~gravity*p_G_CB + zeroPEOffset); // 8 flops
+        fc.pe -= kernel.calcBodyForce(mprops.getMass(), mprops.getMassCenter(),
+                    mobod.getBodyTransform(state), fc.F_GB[mbx]);
     }
 
     const int np = matter.getNumParticles();
@@ -577,6 +574,26 @@ calcForce(const State& state, Vector_<SpatialVec>& bodyForces,
     bodyForces     += fc.F_GB;
     particleForces += fc.f_GP; }
 
+
+//--------------------------- GET FORCE EQUATIONS ------------------------------
+// For other scalar types: the bodies that aren't immune (none if g is zero),
+// with their mass properties. Particles aren't supported there.
+std::optional<ForceEquations> Force::GravityImpl::
+getForceEquations(const State& state) const {
+    const Parameters& p = getParameters(state);
+    GravityForceEquations equations;
+    equations.kernel = GravityForceKernel{p.g * p.d, p.g * p.z};
+    if (p.g == 0) return equations;
+    for (MobilizedBodyIndex mbx(1); mbx < matter.getNumBodies(); ++mbx) {
+        if (p.mobodIsImmune[mbx]) continue;
+        const MassProperties& mprops =
+            matter.getMobilizedBody(mbx).getBodyMassProperties(state);
+        equations.bodies.push_back(mbx);
+        equations.masses.push_back(mprops.getMass());
+        equations.massCenters.push_back(mprops.getMassCenter());
+    }
+    return equations;
+}
 
 //-------------------------- CALC POTENTIAL ENERGY -----------------------------
 // If the force was calculated, then the potential energy will already

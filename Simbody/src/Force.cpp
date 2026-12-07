@@ -43,6 +43,13 @@ void Force::setDisabledByDefault(bool shouldBeDisabled)
 bool Force::isDisabledByDefault() const
 {   return getImpl().isDisabledByDefault(); }
 
+void Force::setScalarImplementationErased
+   (std::type_index type, std::shared_ptr<const void> implementation)
+{   updImpl().setScalarImplementation(type, std::move(implementation)); }
+std::shared_ptr<const void>
+Force::getScalarImplementationErased(std::type_index type) const
+{   return getImpl().getScalarImplementation(type); }
+
 void Force::disable(State& state) const 
 {   getForceSubsystem().setForceIsDisabled(state, getForceIndex(), true); }
 void Force::enable(State& state) const 
@@ -100,41 +107,27 @@ Force::TwoPointLinearSpringImpl::TwoPointLinearSpringImpl(const MobilizedBody& b
         body2(body2.getMobilizedBodyIndex()), station2(station2), k(k), x0(x0) {
 }
 
+// The equations are in TwoPointLinearSpringForceKernel (ForceEquations.h),
+// which is shared with other scalar types.
 void Force::TwoPointLinearSpringImpl::calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const {
-    const Transform& X_GB1 = matter.getMobilizedBody(body1).getBodyTransform(state);
-    const Transform& X_GB2 = matter.getMobilizedBody(body2).getBodyTransform(state);
-
-    const Vec3 s1_G = X_GB1.R() * station1;
-    const Vec3 s2_G = X_GB2.R() * station2;
-
-    const Vec3 p1_G = X_GB1.p() + s1_G; // station measured from ground origin
-    const Vec3 p2_G = X_GB2.p() + s2_G;
-
-    const Vec3 r_G       = p2_G - p1_G; // vector from point1 to point2
-    const Real d         = r_G.norm();  // distance between the points
-    const Real stretch   = d - x0;      // + -> tension, - -> compression
-    const Real frcScalar = k*stretch;   // k(x-x0)
-
-    const Vec3 f1_G = (frcScalar/d) * r_G;
-    bodyForces[body1] +=  SpatialVec(s1_G % f1_G, f1_G);
-    bodyForces[body2] -=  SpatialVec(s2_G % f1_G, f1_G);
+    const TwoPointLinearSpringForceKernel kernel{station1, station2, k, x0};
+    kernel.addInForces(
+        matter.getMobilizedBody(body1).getBodyTransform(state),
+        matter.getMobilizedBody(body2).getBodyTransform(state),
+        bodyForces[body1], bodyForces[body2]);
 }
 
 Real Force::TwoPointLinearSpringImpl::calcPotentialEnergy(const State& state) const {
-    const Transform& X_GB1 = matter.getMobilizedBody(body1).getBodyTransform(state);
-    const Transform& X_GB2 = matter.getMobilizedBody(body2).getBodyTransform(state);
+    const TwoPointLinearSpringForceKernel kernel{station1, station2, k, x0};
+    return kernel.calcPotentialEnergy(
+        matter.getMobilizedBody(body1).getBodyTransform(state),
+        matter.getMobilizedBody(body2).getBodyTransform(state));
+}
 
-    const Vec3 s1_G = X_GB1.R() * station1;
-    const Vec3 s2_G = X_GB2.R() * station2;
-
-    const Vec3 p1_G = X_GB1.p() + s1_G; // station measured from ground origin
-    const Vec3 p2_G = X_GB2.p() + s2_G;
-
-    const Vec3 r_G = p2_G - p1_G; // vector from point1 to point2
-    const Real d   = r_G.norm();  // distance between the points
-    const Real stretch   = d - x0; // + -> tension, - -> compression
-
-    return k*stretch*stretch/2; // 1/2 k (x-x0)^2
+std::optional<ForceEquations>
+Force::TwoPointLinearSpringImpl::getForceEquations(const State&) const {
+    return TwoPointForceEquations<TwoPointLinearSpringForceKernel>{body1,
+        body2, TwoPointLinearSpringForceKernel{station1, station2, k, x0}};
 }
 
 
@@ -176,26 +169,22 @@ Force::TwoPointLinearDamperImpl::TwoPointLinearDamperImpl(const MobilizedBody& b
         body2(body2.getMobilizedBodyIndex()), station2(station2), damping(damping) {
 }
 
+// The equations are in TwoPointLinearDamperForceKernel (ForceEquations.h).
 void Force::TwoPointLinearDamperImpl::calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const {
-    const Transform& X_GB1 = matter.getMobilizedBody(body1).getBodyTransform(state);
-    const Transform& X_GB2 = matter.getMobilizedBody(body2).getBodyTransform(state);
+    const MobilizedBody& mobod1 = matter.getMobilizedBody(body1);
+    const MobilizedBody& mobod2 = matter.getMobilizedBody(body2);
+    const TwoPointLinearDamperForceKernel kernel{station1, station2, damping};
+    kernel.addInForces(mobod1.getBodyTransform(state),
+                       mobod2.getBodyTransform(state),
+                       mobod1.getBodyVelocity(state),
+                       mobod2.getBodyVelocity(state),
+                       bodyForces[body1], bodyForces[body2]);
+}
 
-    const Vec3 s1_G = X_GB1.R() * station1;
-    const Vec3 s2_G = X_GB2.R() * station2;
-
-    const Vec3 p1_G = X_GB1.p() + s1_G; // station measured from ground origin
-    const Vec3 p2_G = X_GB2.p() + s2_G;
-
-    const Vec3 v1_G = matter.getMobilizedBody(body1).findStationVelocityInGround(state, station1);
-    const Vec3 v2_G = matter.getMobilizedBody(body2).findStationVelocityInGround(state, station2);
-    const Vec3 vRel = v2_G - v1_G; // relative velocity
-
-    const UnitVec3 d(p2_G - p1_G); // direction from point1 to point2
-    const Real frc = damping*dot(vRel, d); // c*v
-
-    const Vec3 f1_G = frc*d;
-    bodyForces[body1] +=  SpatialVec(s1_G % f1_G, f1_G);
-    bodyForces[body2] -=  SpatialVec(s2_G % f1_G, f1_G);
+std::optional<ForceEquations>
+Force::TwoPointLinearDamperImpl::getForceEquations(const State&) const {
+    return TwoPointForceEquations<TwoPointLinearDamperForceKernel>{body1,
+        body2, TwoPointLinearDamperForceKernel{station1, station2, damping}};
 }
 
 Real Force::TwoPointLinearDamperImpl::calcPotentialEnergy(const State& state) const {
@@ -220,23 +209,19 @@ Force::TwoPointConstantForceImpl::TwoPointConstantForceImpl(const MobilizedBody&
         body2(body2.getMobilizedBodyIndex()), station2(station2), force(force) {
 }
 
+// The equations are in TwoPointConstantForceKernel (ForceEquations.h).
 void Force::TwoPointConstantForceImpl::calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const {
-    const Transform& X_GB1 = matter.getMobilizedBody(body1).getBodyTransform(state);
-    const Transform& X_GB2 = matter.getMobilizedBody(body2).getBodyTransform(state);
+    const TwoPointConstantForceKernel kernel{station1, station2, force};
+    kernel.addInForces(
+        matter.getMobilizedBody(body1).getBodyTransform(state),
+        matter.getMobilizedBody(body2).getBodyTransform(state),
+        bodyForces[body1], bodyForces[body2]);
+}
 
-    const Vec3 s1_G = X_GB1.R() * station1;
-    const Vec3 s2_G = X_GB2.R() * station2;
-
-    const Vec3 p1_G = X_GB1.p() + s1_G; // station measured from ground origin
-    const Vec3 p2_G = X_GB2.p() + s2_G;
-
-    const Vec3 r_G = p2_G - p1_G; // vector from point1 to point2
-    const Real x   = r_G.norm();  // distance between the points
-    const UnitVec3 d(r_G/x, true);
-
-    const Vec3 f2_G = force * d;
-    bodyForces[body1] -=  SpatialVec(s1_G % f2_G, f2_G);
-    bodyForces[body2] +=  SpatialVec(s2_G % f2_G, f2_G);
+std::optional<ForceEquations>
+Force::TwoPointConstantForceImpl::getForceEquations(const State&) const {
+    return TwoPointForceEquations<TwoPointConstantForceKernel>{body1, body2,
+        TwoPointConstantForceKernel{station1, station2, force}};
 }
 
 Real Force::TwoPointConstantForceImpl::calcPotentialEnergy(const State& state) const {
@@ -343,21 +328,29 @@ calcForce(const State& state, Vector_<SpatialVec>& bodyForces,
     const MobilizedBody& mb = m_matter.getMobilizedBody(m_mobodIx);
     const Real q = mb.getOneQ(state, m_whichQ);
     const std::pair<Real,Real>& params = getParams(state);
-    const Real k = params.first, q0 = params.second;
-    const Real frc = -k*(q-q0);
+    const MobilityLinearSpringForceKernel kernel{params.first, params.second};
     // bug: this is depending on qdot=u
     mb.applyOneMobilityForce(state, MobilizerUIndex((int)m_whichQ), 
-                             frc, mobilityForces);
+                             kernel.calcForce(q), mobilityForces);
 }
 
 Real Force::MobilityLinearSpringImpl::
 calcPotentialEnergy(const State& state) const {
     const MobilizedBody& mb = m_matter.getMobilizedBody(m_mobodIx);
-    const Real q = mb.getOneQ(state, m_whichQ);
     const std::pair<Real,Real>& params = getParams(state);
-    const Real k = params.first, q0 = params.second;
-    const Real frc = -k*(q-q0);
-    return k*square(q-q0)/2;
+    const MobilityLinearSpringForceKernel kernel{params.first, params.second};
+    return kernel.calcPotentialEnergy(mb.getOneQ(state, m_whichQ));
+}
+
+std::optional<ForceEquations>
+Force::MobilityLinearSpringImpl::getForceEquations(const State& state) const {
+    const MobilizedBody& mb = m_matter.getMobilizedBody(m_mobodIx);
+    const std::pair<Real,Real>& params = getParams(state);
+    // As in calcForce(), the force is on the u with the q's index.
+    return MobilityLinearSpringForceEquations{
+        QIndex(mb.getFirstQIndex(state) + (int)m_whichQ),
+        UIndex(mb.getFirstUIndex(state) + (int)m_whichQ),
+        MobilityLinearSpringForceKernel{params.first, params.second}};
 }
 
 
@@ -437,9 +430,17 @@ calcForce(const State& state, Vector_<SpatialVec>& bodyForces,
 {
     const MobilizedBody& mb = m_matter.getMobilizedBody(m_mobodIx);
     const Real u = mb.getOneU(state, m_whichU);
-    const Real damping = getDamping(state);
-    const Real frc = -damping*u;
-    mb.applyOneMobilityForce(state, m_whichU, frc, mobilityForces);
+    const MobilityLinearDamperForceKernel kernel{getDamping(state)};
+    mb.applyOneMobilityForce(state, m_whichU, kernel.calcForce(u),
+                             mobilityForces);
+}
+
+std::optional<ForceEquations>
+Force::MobilityLinearDamperImpl::getForceEquations(const State& state) const {
+    const MobilizedBody& mb = m_matter.getMobilizedBody(m_mobodIx);
+    return MobilityLinearDamperForceEquations{
+        UIndex(mb.getFirstUIndex(state) + (int)m_whichU),
+        MobilityLinearDamperForceKernel{getDamping(state)}};
 }
 
 Real Force::MobilityLinearDamperImpl::
@@ -504,6 +505,13 @@ calcForce(const State& state, Vector_<SpatialVec>& bodyForces,
 {
     const MobilizedBody& mb = m_matter.getMobilizedBody(m_mobodIx);
     mb.applyOneMobilityForce(state, m_whichU, getForce(state), mobilityForces);
+}
+
+std::optional<ForceEquations>
+Force::MobilityConstantForceImpl::getForceEquations(const State& state) const {
+    const MobilizedBody& mb = m_matter.getMobilizedBody(m_mobodIx);
+    return MobilityConstantForceEquations{
+        UIndex(mb.getFirstUIndex(state) + (int)m_whichU), getForce(state)};
 }
 
 
@@ -751,6 +759,15 @@ calcForce(  const State&         state,
     mobod.applyOneMobilityForce(state, m_whichU, f, mobilityForces);
 }
 
+// The force is the value in the (Real) State.
+std::optional<ForceEquations>
+Force::MobilityDiscreteForceImpl::getForceEquations(const State& state) const {
+    const MobilizedBody& mobod = m_matter.getMobilizedBody(m_mobodIx);
+    return MobilityConstantForceEquations{
+        UIndex(mobod.getFirstUIndex(state) + (int)m_whichU),
+        getMobilityForce(state)};
+}
+
 void Force::MobilityDiscreteForceImpl::
 realizeTopology(State& state) const {
     const GeneralForceSubsystem& forces = getForceSubsystem();
@@ -920,6 +937,20 @@ calcForce(  const State&         state,
     if (F.size()) bodyForces += F;
 }
 
+// The forces are the values in the (Real) State.
+std::optional<ForceEquations>
+Force::DiscreteForcesImpl::getForceEquations(const State& state) const {
+    const GeneralForceSubsystem& forces = getForceSubsystem();
+    const Vector& f = Value<Vector>::downcast
+                            (forces.getDiscreteVariable(state, m_mobForcesIx));
+    const Vector_<SpatialVec>& F = Value< Vector_<SpatialVec> >::downcast
+                            (forces.getDiscreteVariable(state, m_bodyForcesIx));
+    DiscreteForcesEquations equations;
+    for (int i=0; i < f.size(); ++i) equations.mobilityForces.push_back(f[i]);
+    for (int b=0; b < F.size(); ++b) equations.bodyForces.push_back(F[b]);
+    return equations;
+}
+
 void Force::DiscreteForcesImpl::
 realizeTopology(State& state) const {
     const GeneralForceSubsystem& forces = getForceSubsystem();
@@ -945,11 +976,16 @@ Force::ConstantForceImpl::ConstantForceImpl(const MobilizedBody& body, const Vec
         matter(body.getMatterSubsystem()), body(body.getMobilizedBodyIndex()), station(station), force(force) {
 }
 
+// The equations are in ConstantForceKernel (ForceEquations.h).
 void Force::ConstantForceImpl::calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const {
-    const Transform& X_GB = matter.getMobilizedBody(body).getBodyTransform(state);
-    const Vec3 station_G = X_GB.R() * station;
-    bodyForces[body] += SpatialVec(station_G % force, force);
+    const ConstantForceKernel kernel{station, force};
+    kernel.addInForce(matter.getMobilizedBody(body).getBodyTransform(state),
+                      bodyForces[body]);
 }
+
+std::optional<ForceEquations>
+Force::ConstantForceImpl::getForceEquations(const State&) const
+{   return ConstantForceEquations{body, ConstantForceKernel{station, force}}; }
 
 Real Force::ConstantForceImpl::calcPotentialEnergy(const State& state) const {
     return 0;
@@ -974,6 +1010,10 @@ void Force::ConstantTorqueImpl::calcForce(const State& state, Vector_<SpatialVec
     bodyForces[body][0] += torque;
 }
 
+std::optional<ForceEquations>
+Force::ConstantTorqueImpl::getForceEquations(const State&) const
+{   return ConstantTorqueEquations{body, torque}; }
+
 Real Force::ConstantTorqueImpl::calcPotentialEnergy(const State& state) const {
     return 0;
 }
@@ -996,6 +1036,10 @@ Force::GlobalDamperImpl::GlobalDamperImpl(const SimbodyMatterSubsystem& matter, 
 void Force::GlobalDamperImpl::calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const {
     mobilityForces -= damping*matter.getU(state);
 }
+
+std::optional<ForceEquations>
+Force::GlobalDamperImpl::getForceEquations(const State&) const
+{   return GlobalDamperEquations{damping}; }
 
 Real Force::GlobalDamperImpl::calcPotentialEnergy(const State& state) const {
     return 0;
@@ -1044,16 +1088,27 @@ void Force::UniformGravityImpl::calcForce(const State& state, Vector_<SpatialVec
     }
 
     // no need to apply gravity to Ground!
+    // The equations are in UniformGravityForceKernel (ForceEquations.h).
+    const UniformGravityForceKernel kernel{g, zeroHeight};
     for (MobilizedBodyIndex i(1); i < nBodies; ++i) {
         const MassProperties& mprops = matter.getMobilizedBody(i).getBodyMassProperties(state);
-        const Real&      m       = mprops.getMass();
-        const Vec3&      com_B   = mprops.getMassCenter();
-        const Transform& X_GB    = matter.getMobilizedBody(i).getBodyTransform(state);
-        const Vec3       com_B_G = X_GB.R()*com_B;
-        const Vec3       frc_G   = m*g;
-
-        bodyForces[i] += SpatialVec(com_B_G % frc_G, frc_G); 
+        kernel.addInBodyForce(mprops.getMass(), mprops.getMassCenter(),
+            matter.getMobilizedBody(i).getBodyTransform(state), bodyForces[i]);
     }
+}
+
+std::optional<ForceEquations>
+Force::UniformGravityImpl::getForceEquations(const State& state) const {
+    UniformGravityForceEquations equations;
+    equations.kernel = UniformGravityForceKernel{g, zeroHeight};
+    for (MobilizedBodyIndex i(1); i < matter.getNumBodies(); ++i) {
+        const MassProperties& mprops =
+            matter.getMobilizedBody(i).getBodyMassProperties(state);
+        equations.bodies.push_back(i);
+        equations.masses.push_back(mprops.getMass());
+        equations.massCenters.push_back(mprops.getMassCenter());
+    }
+    return equations;
 }
 
 Real Force::UniformGravityImpl::calcPotentialEnergy(const State& state) const {
@@ -1072,13 +1127,11 @@ Real Force::UniformGravityImpl::calcPotentialEnergy(const State& state) const {
     // no need to apply gravity to Ground!
     for (MobilizedBodyIndex i(1); i < nBodies; ++i) {
         const MassProperties& mprops = matter.getMobilizedBody(i).getBodyMassProperties(state);
-        const Real&      m       = mprops.getMass();
-        const Vec3&      com_B   = mprops.getMassCenter();
-        const Transform& X_GB    = matter.getMobilizedBody(i).getBodyTransform(state);
-        const Vec3       com_B_G = X_GB.R()*com_B;
-        const Vec3       com_G   = X_GB.p() + com_B_G;
-
-        pe -= m*(~g*com_G + zeroHeight); // odd signs because height is in -g direction
+        const UniformGravityForceKernel kernel{g, zeroHeight};
+        // odd signs because height is in -g direction
+        pe -= kernel.calcBodyPotentialEnergyTerm(mprops.getMass(),
+            mprops.getMassCenter(),
+            matter.getMobilizedBody(i).getBodyTransform(state));
     }
     return pe;
 }

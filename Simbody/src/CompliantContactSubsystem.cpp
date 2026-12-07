@@ -45,6 +45,7 @@ namespace SimTK {
 class CompliantContactSubsystemImpl : public ForceSubsystemRep {
 typedef std::map<ContactTypeId, const ContactForceGenerator*> GeneratorMap;
 public:
+SimTK_DOWNCAST(CompliantContactSubsystemImpl, ForceSubsystemRep);
 
 CompliantContactSubsystemImpl(const ContactTrackerSubsystem& tracker)
 :   ForceSubsystemRep("CompliantContactSubsystem", "0.0.1"),

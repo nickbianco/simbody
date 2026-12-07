@@ -89,6 +89,7 @@ class HuntCrossleyContactRep : public ForceSubsystemRep {
 
 
 public:
+    SimTK_DOWNCAST(HuntCrossleyContactRep, ForceSubsystemRep);
     HuntCrossleyContactRep()
      : ForceSubsystemRep("HuntCrossleyContact", "0.0.1")
     {

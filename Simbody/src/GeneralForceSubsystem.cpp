@@ -527,6 +527,9 @@ namespace SimTK{
 // use of this service.
 class GeneralForceSubsystemRep : public ForceSubsystem::Guts {
 public:
+    // Without this, isA() would be ForceSubsystem::Guts's, which is true for
+    // every force subsystem.
+    SimTK_DOWNCAST(GeneralForceSubsystemRep, ForceSubsystemRep);
     GeneralForceSubsystemRep()
      : ForceSubsystemRep("GeneralForceSubsystem", "0.0.1")
     {
@@ -974,6 +977,23 @@ private:
     // GeneralForceSubsystem //
     ///////////////////////////
 
+
+// Describe the enabled forces for evaluation with a scalar type other than
+// Real. See simbody/internal/tree/ForceEquations.h.
+void GeneralForceSubsystem::
+calcForceDescriptions(const State& state,
+                      std::vector<ForceDescription>& out) const {
+    SimTK_STAGECHECK_GE_ALWAYS(state.getSubsystemStage(getMySubsystemIndex()),
+        Stage::Instance, "GeneralForceSubsystem::calcForceDescriptions()");
+    out.clear();
+    for (ForceIndex i(0); i < getNumForces(); ++i) {
+        if (isForceDisabled(state, i)) continue;
+        ForceDescription description;
+        description.index     = i;
+        description.equations = getForce(i).getImpl().getForceEquations(state);
+        out.push_back(std::move(description));
+    }
+}
 
 /*static*/ bool
 GeneralForceSubsystem::isInstanceOf(const ForceSubsystem& s) {

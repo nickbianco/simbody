@@ -249,90 +249,34 @@ void SmoothSphereHalfSpaceForceImpl::getContactSphereOrigin(const State& state,
         bodySphere.getBodyTransform(state) * contactSphereLocation;
 }
 
+// The equations are in SmoothSphereHalfSpaceForceKernel (ForceEquations.h),
+// which is shared with other scalar types.
+SmoothSphereHalfSpaceForceKernel SmoothSphereHalfSpaceForceImpl::getKernel()
+    const {
+    const Parameters& p = getParameters();
+    return SmoothSphereHalfSpaceForceKernel{contactSphereRadius,
+        contactSphereLocation, contactHalfSpaceFrame, p.stiffness,
+        p.dissipation, p.staticFriction, p.dynamicFriction, p.viscousFriction,
+        p.transitionVelocity, p.cf, p.bd, p.bv};
+}
+
 void SmoothSphereHalfSpaceForceImpl::calcForce(const State& state,
     Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces,
     Vector& mobilityForces) const {
-    // Calculate the indentation.
-    const Vec3 contactSphereLocationInBodyHalfSpace =
-        bodySphere.findStationLocationInAnotherBody(
-            state,contactSphereLocation,bodyHalfSpace);
-    const Vec3 distanceSphereHalfSpaceInBodyHalfSpace =
-        contactSphereLocationInBodyHalfSpace - contactHalfSpaceFrame.p();
-    const Real indentation = -(dot(distanceSphereHalfSpaceInBodyHalfSpace,
-        -contactHalfSpaceFrame.x()) - contactSphereRadius);
-
-    // Initialize the potential energy.
     Real& pe = Value<Real>::updDowncast(state.updCacheEntry(
         subsystem.getMySubsystemIndex(), energyCacheIndex)).upd();
-    pe = 0.0;
+    pe = getKernel().addInForces(bodySphere.getBodyTransform(state),
+        bodyHalfSpace.getBodyTransform(state),
+        bodySphere.getBodyVelocity(state), bodyHalfSpace.getBodyVelocity(state),
+        bodyForces[bodySphere.getMobilizedBodyIndex()],
+        bodyForces[bodyHalfSpace.getMobilizedBodyIndex()]);
+}
 
-    // Calculate the contact point location (in ground).
-    Vec3 contactSphereOriginInGround;
-    getContactSphereOrigin(state, contactSphereOriginInGround);
-    UnitVec3 normal; // the normal is pointing in the direction of contact
-    getNormalContactHalfSpace(state, normal);
-    const Vec3 contactPointPositionInGround = contactSphereOriginInGround +
-        contactSphereRadius*normal;
-    // Adjust the contact location based on the relative stiffness of the two
-    // materials. Here we assume, as in the original Simbody Hunt-Crossley
-    // contact model, that both materials have the same relative stiffness.
-    // As described in Sherman et al. (2011), the point of contact will then be
-    // located midway between the two surfaces. We therefore need to subtract
-    // (subtraction due to normal direction) half the indentation to the
-    // contact location that was determined as the location of the contact
-    // sphere center plus its radius (plus due to normal direction).
-    const Vec3 contactPointPositionAdjustedInGround =
-        contactPointPositionInGround-Real(1./2.)*indentation*normal;
-    // Calculate the contact point velocity.
-    const Vec3 station1 = bodySphere.findStationAtGroundPoint(state,
-        contactPointPositionAdjustedInGround);
-    const Vec3 station2 = bodyHalfSpace.findStationAtGroundPoint(state,
-        contactPointPositionAdjustedInGround);
-    const Vec3 v1 = bodySphere.findStationVelocityInGround(state, station1);
-    const Vec3 v2 = bodyHalfSpace.findStationVelocityInGround(state, station2);
-    const Vec3 v = v1-v2;
-    // Calculate the normal and tangential velocities.
-    const Real vnormal = dot(v, normal);
-    const Vec3 vtangent = v - vnormal*normal;
-    // Get the contact model parameters.
-    const Parameters parameters = getParameters();
-    const Real stiffness = parameters.stiffness;
-    const Real dissipation = parameters.dissipation;
-    const Real vt = parameters.transitionVelocity;
-    const Real us = parameters.staticFriction;
-    const Real ud = parameters.dynamicFriction;
-    const Real uv = parameters.viscousFriction;
-    const Real cf = parameters.cf;
-    const Real bd = parameters.bd;
-    const Real bv = parameters.bv;
-    // Calculate the Hertz force.
-    const Real k = (1./2.)*std::pow(stiffness,2./3.);
-    const Real fh_pos = (4./3.)*k*std::sqrt(contactSphereRadius*k)*
-        std::pow(std::sqrt(indentation*indentation+cf),3./2.);
-    const Real fh_smooth = fh_pos*(1./2.+(1./2.)*std::tanh(bd*indentation));
-    // Calculate the potential energy.
-    // The potential energy is the integral of the Hertz force. Due to the
-    // smooth approximation, there is no exact expression for the potential
-    // energy. Here we provide an approximation based on the original
-    // expression (i.e., pe = Real(2./5.)*fHertz*indentation) where we replace
-    // fHertz by the smooth approximation (i.e., fh_smooth).
-    pe += Real(2./5.)*fh_smooth*indentation;
-    // Calculate the Hunt-Crossley force.
-    const Real c = dissipation;
-    const Real fhc_pos = fh_smooth*(1.+(3./2.)*c*vnormal);
-    const Real fhc_smooth = fhc_pos*(1./2.+(1./2.)*std::tanh(
-        bv*(vnormal+(2./(3.*c)))));
-    Vec3 force = fhc_smooth*normal;
-    // Calculate the friction force.
-    const Real aux = vtangent.normSqr()+cf;
-    const Real vslip = pow(aux,1./2.);
-    const Real vrel = vslip / vt;
-    const Real ff = fhc_smooth*(std::min(vrel,Real(1))*
-        (ud+2*(us-ud)/(1+vrel*vrel))+uv*vslip);
-    force += ff*(vtangent) / vslip;
-    // Apply the force to the bodies.
-    bodySphere.applyForceToBodyPoint(state, station1, -force, bodyForces);
-    bodyHalfSpace.applyForceToBodyPoint(state, station2, force, bodyForces);
+std::optional<ForceEquations>
+SmoothSphereHalfSpaceForceImpl::getForceEquations(const State&) const {
+    return SmoothSphereHalfSpaceForceEquations{
+        bodySphere.getMobilizedBodyIndex(),
+        bodyHalfSpace.getMobilizedBodyIndex(), getKernel()};
 }
 
 Real SmoothSphereHalfSpaceForceImpl::calcPotentialEnergy(const State& state)

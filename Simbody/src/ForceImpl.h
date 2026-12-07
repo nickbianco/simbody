@@ -28,6 +28,12 @@
 #include "simbody/internal/common.h"
 #include "simbody/internal/Force.h"
 #include "simbody/internal/Force_BuiltIns.h"
+#include "simbody/internal/tree/ForceEquations.h"
+
+#include <map>
+#include <memory>
+#include <optional>
+#include <typeindex>
 
 namespace SimTK {
 
@@ -71,6 +77,27 @@ public:
                            Vector&              mobilityForces) const = 0;
     virtual Real calcPotentialEnergy(const State& state) const = 0;
 
+    // This force's equations, with its parameters from the State, for
+    // evaluating it with a scalar type other than Real, or nothing if its
+    // type isn't supported for other scalar types. See
+    // simbody/internal/tree/ForceEquations.h. Called by
+    // GeneralForceSubsystem::calcForceDescriptions().
+    virtual std::optional<ForceEquations>
+    getForceEquations(const State& state) const {return std::nullopt;}
+
+    // Implementations of this force for other scalar types (ScalarForce_<T>,
+    // keyed by T), registered by Force::setScalarImplementation<T>().
+    void setScalarImplementation(std::type_index type,
+                                 std::shared_ptr<const void> implementation) {
+        if (implementation) scalarImplementations[type] = std::move(implementation);
+        else scalarImplementations.erase(type);
+    }
+    std::shared_ptr<const void>
+    getScalarImplementation(std::type_index type) const {
+        const auto it = scalarImplementations.find(type);
+        return it == scalarImplementations.end() ? nullptr : it->second;
+    }
+
     virtual void realizeTopology    (State& state) const {}
     virtual void realizeModel       (State& state) const {}
     virtual void realizeInstance    (const State& state) const {}
@@ -98,6 +125,10 @@ private:
     // by default.
     bool                   defaultDisabled;
 
+    // Not part of the topology; read when a State_ is realized through
+    // Stage::Instance.
+    std::map<std::type_index, std::shared_ptr<const void>> scalarImplementations;
+
         // TOPOLOGY "CACHE"
     // Nothing in the base Impl class.
 };
@@ -124,6 +155,8 @@ public:
                    Vector_<Vec3>&       particleForces, 
                    Vector&              mobilityForces) const override;
     Real calcPotentialEnergy(const State& state) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 
     void calcDecorativeGeometryAndAppend(const State& s, Stage stage, 
                                          Array_<DecorativeGeometry>& geom) 
@@ -149,6 +182,8 @@ public:
     }
     void calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const override;
     Real calcPotentialEnergy(const State& state) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 private:
     const SimbodyMatterSubsystem& matter;
     const MobilizedBodyIndex body1, body2;
@@ -172,6 +207,8 @@ public:
     }
     void calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const override;
     Real calcPotentialEnergy(const State& state) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 private:
     const SimbodyMatterSubsystem& matter;
     const MobilizedBodyIndex body1, body2;
@@ -208,6 +245,8 @@ friend class MobilityLinearSpring;
                    Vector_<Vec3>& particleForces, Vector& mobilityForces) const
                    override;
     Real calcPotentialEnergy(const State& state) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 
     // Allocate the discrete state variable for the parameters. 
     void realizeTopology(State& s) const override {
@@ -258,6 +297,8 @@ friend class MobilityLinearDamper;
                    Vector_<Vec3>& particleForces, Vector& mobilityForces) const
                    override;
     Real calcPotentialEnergy(const State& state) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 
     // Allocate the discrete state variable for the parameters. 
     void realizeTopology(State& s) const override {
@@ -315,6 +356,8 @@ friend class MobilityConstantForce;
                    override;
 
     Real calcPotentialEnergy(const State& state) const override {return 0;}
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 
     // Allocate the discrete state variable for the force. 
     void realizeTopology(State& s) const override {
@@ -434,6 +477,8 @@ public:
 
     // This force element does not store potential energy.
     Real calcPotentialEnergy(const State& state) const override {return 0;}
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 
     // Allocate the needed state variable and record its index.
     void realizeTopology(State& state) const override;
@@ -484,6 +529,8 @@ public:
 
     // This force element does not store potential energy.
     Real calcPotentialEnergy(const State& state) const override {return 0;}
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 
     // Allocate the needed state variable and record its index.
     void realizeTopology(State& state) const override;
@@ -520,6 +567,8 @@ public:
     }
     void calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const override;
     Real calcPotentialEnergy(const State& state) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 private:
     const SimbodyMatterSubsystem& matter;
     const MobilizedBodyIndex body;
@@ -542,6 +591,8 @@ public:
     }
     void calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const override;
     Real calcPotentialEnergy(const State& state) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 private:
     const SimbodyMatterSubsystem& matter;
     const MobilizedBodyIndex body;
@@ -561,6 +612,8 @@ public:
     }
     void calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const override;
     Real calcPotentialEnergy(const State& state) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
 private:
     const SimbodyMatterSubsystem& matter;
     Real damping;
@@ -579,6 +632,8 @@ public:
     }
     void calcForce(const State& state, Vector_<SpatialVec>& bodyForces, Vector_<Vec3>& particleForces, Vector& mobilityForces) const override;
     Real calcPotentialEnergy(const State& state) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
     Vec3 getGravity() const {
         return g;
     }

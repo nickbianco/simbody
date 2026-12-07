@@ -122,6 +122,9 @@ public:
     // Calculate contact force.
     void calcForce(const State& state, Vector_<SpatialVec>& bodyForces,
         Vector_<Vec3>& particleForces, Vector& mobilityForces) const override;
+    std::optional<ForceEquations>
+    getForceEquations(const State& state) const override;
+    SmoothSphereHalfSpaceForceKernel getKernel() const;
     // Calculate potential energy.
     Real calcPotentialEnergy(const State& state) const override;
     void realizeTopology(State& state) const override;

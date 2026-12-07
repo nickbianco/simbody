@@ -28,12 +28,14 @@
 #include "simbody/internal/ForceSubsystem.h"
 
 #include <cassert>
+#include <vector>
 
 namespace SimTK {
 
 class MultibodySystem;
 class SimbodyMatterSubsystem;
 class Force;
+struct ForceDescription;
 
 /** This is a concrete subsystem which can apply arbitrary forces to a 
 MultibodySystem. Each force element is represented by a Force object. For 
@@ -146,6 +148,15 @@ public:
     to the containing MultibodySystem and will throw an exception if there is
     no containing System or it is not a MultibodySystem. **/
     const MultibodySystem& getMultibodySystem() const;
+
+    /** (Advanced) Describe this subsystem's enabled forces, with their
+    parameters from \a state (which must be realized through
+    Stage::Instance), for evaluating them with another scalar type. A force
+    whose type isn't supported has no equations. This is used when a
+    State_<T> is realized through Stage::Instance; see
+    simbody/internal/tree/ForceEquations.h. **/
+    void calcForceDescriptions(const State& state,
+        std::vector<ForceDescription>& descriptions) const;
 
     /** @cond **/   // don't show in Doxygen docs
     SimTK_PIMPL_DOWNCAST(GeneralForceSubsystem, ForceSubsystem);

@@ -85,6 +85,65 @@ public:
         return calcPotentialEnergy(s)+calcKineticEnergy(s);
     }
 
+    /// @name Other scalar types
+    /// A State_<T> holds this system's time and continuous variables, and
+    /// its subsystems' computed quantities, with a scalar type T other than
+    /// Real, such as an automatic differentiation or symbolic type (e.g.
+    /// casadi::SX); see SimTKcommon/internal/State_.h. This is a member
+    /// template whose definition is in
+    /// simbody/internal/tree/MultibodyScalarImpl.h.
+    /// @{
+
+    /// Create a State_<T> for this system from \a state, a State of
+    /// this system realized through Stage::Instance. The State_ belongs
+    /// to this system: only this system can realize it, and its matter
+    /// subsystem's operators accept it. Throws if the system has features
+    /// that other scalar types don't support yet (unsupported mobilizer and
+    /// constraint types are found when it's realized through
+    /// Stage::Instance).
+    template <class T>
+    State_<T> createState(const State& state) const;
+
+    /// Realize a State_<T>, created by createState(), through
+    /// \a stage, which can be no higher than Stage::Dynamics (for
+    /// accelerations, use the matter subsystem's dynamics operators).
+    /// Realizing Stage::Instance creates the matter subsystem's T-typed
+    /// RigidBodyNodes, Position and Velocity compute its kinematics, and
+    /// Dynamics computes the applied forces and potential energy of the
+    /// GeneralForceSubsystems, which throws if an enabled force's type
+    /// doesn't support other scalar types yet (see
+    /// simbody/internal/tree/ForceEquations.h). (Realizing through Stage::Velocity, the default, ignores the
+    /// forces.)
+    template <class T>
+    void realize(const State_<T>& state,
+                 Stage stage = Stage::Velocity) const;
+    using System::realize;
+
+    /// The applied forces from all the force subsystems, for a State_<T>
+    /// realized through Stage::Dynamics: the spatial forces on the bodies
+    /// (indexed by MobilizedBodyIndex, in Ground), and the mobility forces.
+    /// Unlike the Real versions, these are only available at Stage::Dynamics.
+    template <class T>
+    const std::vector<SpatialVec_<T>>&
+    getRigidBodyForces(const State_<T>& state) const;
+    template <class T>
+    const std::vector<T>& getMobilityForces(const State_<T>& state) const;
+    /// The force subsystems' potential energy, for a State_<T> realized
+    /// through Stage::Dynamics. (The Real version needs Stage::Dynamics too.)
+    template <class T>
+    T calcPotentialEnergy(const State_<T>& state) const;
+    /// The derivatives of the force subsystems' z's (such as a
+    /// Force::LinearBushing's dissipated energy, or a ScalarForce_'s; see
+    /// ScalarForce_::calcZDot()), for a State_<T> realized through
+    /// Stage::Dynamics. \a zdot is over the system's z's; it's resized (and
+    /// zeroed) if it has another size, and only the force subsystems' entries
+    /// are set. The caller sets the others, such as those of OpenSim's
+    /// components (in the default subsystem). (For Real, the z derivatives
+    /// are available at Stage::Acceleration.)
+    template <class T>
+    void calcForceZDot(const State_<T>& state, std::vector<T>& zdot) const;
+    /// @}
+
     // These methods are for use by our constituent subsystems to communicate 
     // with each other and with the MultibodySystem as a whole.
 
