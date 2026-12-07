@@ -1315,6 +1315,16 @@ public:
         const Vector&    Wuinv, // 1/u weights
         Matrix&          PVrt) const;
 
+    // Given generalized coordinate derivatives qdot0, calculate the
+    // generalized speeds u that satisfy the homogeneous velocity-level
+    // constraints [P;V] u = 0 and whose qdot = N u is closest to qdot0 (in an
+    // unweighted least squares sense), without modifying the State.
+    // Prescribed u's are set to zero. Requires Stage::Velocity.
+    void projectUOntoHomogeneousConstraints(
+        const State&     s,
+        const Vector&    qdot0,
+        Vector&          u) const;
+
     const Array_<QIndex>& getFreeQIndex(const State& state) const;
     const Array_<QIndex>& getPresQIndex(const State& state) const;
     const Array_<QIndex>& getZeroQIndex(const State& state) const;

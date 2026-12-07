@@ -17,6 +17,7 @@
  ----------------------------------------------------------------------------*/
 
 #include "CableSpan_SubsystemTestHelper_Impl.h"
+#include "SimbodyMatterSubsystemRep.h"
 
 #include "simbody/internal/common.h"
 #include "simbody/internal/CableSpan.h"
@@ -2364,6 +2365,10 @@ public:
 
     Real calcCablePower(const State& state, Real tension) const;
 
+    void calcMomentArmsIgnoringConstraints(
+        const State& state,
+        Vector& momentArms) const;
+
     void calcDecorativePathPoints(
         const State& state,
         const std::function<void(Vec3 point_G)>& sink) const
@@ -3051,6 +3056,28 @@ void CableSpan::Impl::applyBodyForces(
             unitForce_G * tension,
             bodyForcesInG);
     }
+}
+
+void CableSpan::Impl::calcMomentArmsIgnoringConstraints(
+    const State& s,
+    Vector& momentArms) const
+{
+    const SimbodyMatterSubsystem& matter = getOriginBody().getMatterSubsystem();
+
+    // The body forces produced by a unit cable tension.
+    Vector_<SpatialVec> bodyForcesInG(
+        matter.getNumBodies(),
+        SpatialVec(Vec3(0.), Vec3(0.)));
+    applyBodyForces(s, 1., bodyForcesInG);
+
+    // The equivalent mobility forces f = ~J * F.
+    Vector mobilityForces;
+    matter.multiplyBySystemJacobianTranspose(s, bodyForcesInG, mobilityForces);
+
+    // The moment arms r_i = ~f * C_i / s with C_i = N^-1 * qdot, where
+    // qdot_i = 1 and all other qdot are zero, so r = N^-T * f for s = 1.
+    momentArms.resize(s.getNQ());
+    matter.multiplyByNInv(s, true, mobilityForces, momentArms);
 }
 
 Real CableSpan::Impl::calcCablePower(const State& state, Real tension) const
@@ -5214,6 +5241,47 @@ void CableSpan::calcResampledDecorativePathPoints(
 Real CableSpan::calcCablePower(const State& state, Real tension) const
 {
     return getImpl().calcCablePower(state, tension);
+}
+
+void CableSpan::calcMomentArmsIgnoringConstraints(
+    const State& state,
+    Vector& momentArms) const
+{
+    getImpl().calcMomentArmsIgnoringConstraints(state, momentArms);
+}
+
+Real CableSpan::calcMomentArmIgnoringConstraints(
+    const State& state,
+    QIndex qIndex) const
+{
+    Vector momentArms;
+    getImpl().calcMomentArmsIgnoringConstraints(state, momentArms);
+    return momentArms[qIndex];
+}
+
+Real CableSpan::calcMomentArm(const State& state, QIndex qIndex) const
+{
+    const SimbodyMatterSubsystem& matter =
+        getImpl().getOriginBody().getMatterSubsystem();
+
+    // Find the u that satisfy the velocity constraints whose qdot = N * u is
+    // closest to a unit qdot for the coordinate of interest.
+    Vector qdot(state.getNQ(), 0.);
+    qdot[qIndex] = 1.;
+    Vector u;
+    matter.getRep().projectUOntoHomogeneousConstraints(state, qdot, u);
+    matter.multiplyByN(state, false, u, qdot);
+    SimTK_ERRCHK1_ALWAYS(std::abs(qdot[qIndex]) > 1e-10,
+        "CableSpan::calcMomentArm",
+        "The generalized coordinate with QIndex %d cannot move without "
+        "violating the constraints.", (int)qIndex);
+
+    // The moment arm r_i = ~f * C_i / s with the coupling matrix
+    // C_i = u / qdot_i. Since ~qdot * N^-T * f = ~u * f, this is computed from
+    // the moment arms r = N^-T * f (for s = 1) as ~qdot * r / qdot_i.
+    Vector momentArms;
+    getImpl().calcMomentArmsIgnoringConstraints(state, momentArms);
+    return ~qdot * momentArms / qdot[qIndex];
 }
 
 int CableSpan::getNumSolverIterations(const State& state) const

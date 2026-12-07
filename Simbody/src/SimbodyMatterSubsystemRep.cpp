@@ -2756,6 +2756,83 @@ calcWeightedPVrTranspose(
 
 
 //==============================================================================
+//                  PROJECT U ONTO HOMOGENEOUS CONSTRAINTS
+//==============================================================================
+// Find the free u's whose qdot = N u is closest to qdot0 while satisfying the
+// homogeneous constraints [P;V] u = 0. Measuring the distance in q-space keeps
+// coordinates that do not appear in any constraint fixed, even when N is not
+// diagonal (e.g., Euler angles). This is an equality-constrained least squares
+// problem, solved via its KKT system:
+//
+//   [ ~Nf Nf   ~PVf ] [ uf     ]   [ ~Nf qdot0 ]
+//   [  PVf      0   ] [ lambda ] = [     0     ]
+//
+// where Nf and PVf are N and [P;V] restricted to the free u's. QTZ handles
+// redundant constraints, which make the system singular.
+void SimbodyMatterSubsystemRep::
+projectUOntoHomogeneousConstraints(
+    const State&     s,
+    const Vector&    qdot0,
+    Vector&          u) const
+{
+    // The constraint force methods used to form [P;V] may use velocity-stage
+    // cache entries.
+    SimTK_STAGECHECK_GE_ALWAYS(getStage(s), Stage::Velocity,
+        "SimbodyMatterSubsystemRep::projectUOntoHomogeneousConstraints()");
+
+    const SBInstanceCache& ic = getInstanceCache(s);
+    const int mpv = ic.totalNHolonomicConstraintEquationsInUse
+                  + ic.totalNNonholonomicConstraintEquationsInUse;
+    const int nq  = getNQ(s);
+    const int nu  = getNU(s);
+    const int nfu = ic.getTotalNumFreeU();
+    assert(qdot0.size() == nq);
+
+    u.resize(nu);
+    u.setToZero();
+    if (nfu == 0)
+        return;
+
+    // Nf, one column per free u.
+    const Array_<UIndex>& freeU = getFreeUIndex(s);
+    Matrix Nf(nq, nfu);
+    Vector uj(nu, Real(0)), Nuj(nq);
+    for (int j=0; j < nfu; ++j) {
+        uj[freeU[j]] = 1;
+        multiplyByN(s, false, uj, Nuj);
+        uj[freeU[j]] = 0;
+        Nf(j) = Nuj;
+    }
+
+    // ~PVf, using unit weights.
+    Matrix PVrt(nfu, mpv);
+    calcWeightedPVrTranspose(s, Vector(mpv, Real(1)), Vector(nu, Real(1)),
+                             PVrt);
+
+    const int n = nfu + mpv;
+    Matrix kkt(n, n, Real(0));
+    kkt(0, 0, nfu, nfu) = ~Nf * Nf;
+    if (mpv > 0) {
+        kkt(0, nfu, nfu, mpv) = PVrt;
+        kkt(nfu, 0, mpv, nfu) = ~PVrt;
+    }
+    Vector rhs(n, Real(0));
+    rhs(0, nfu) = ~Nf * qdot0;
+
+    // Same conditioning tolerance scaling as projectU().
+    const Real conditioningTol = n * SqrtEps;
+    FactorQTZ kkt_qtz;
+    kkt_qtz.factor<Real>(kkt, conditioningTol);
+    Vector x(n);
+    kkt_qtz.solve(rhs, x);
+
+    // Unpack, with zeroes in the prescribed u slots.
+    unpackFreeU(s, Vector(x(0, nfu)), u);
+}
+
+
+
+//==============================================================================
 //                      CALC BIAS FOR MULTIPLY BY PVA
 //==============================================================================
 // We have these constraint equations available:
